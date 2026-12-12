@@ -1,0 +1,24 @@
+fragment Trash on Trash {
+  id
+  rootId
+  rootModel
+  contents
+  createdAt
+}
+
+fragment Archive on Archive {
+  id
+  rootId
+  rootModel
+  reason
+  contents
+  createdAt
+  unarchivedAt
+}
+
+fragment ArchivedFile on File {
+  ...File
+  archive {
+    ...Archive
+  }
+}

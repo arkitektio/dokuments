@@ -1,0 +1,20 @@
+# Files, archived ones only when `archived` is true.
+query ListFiles($archived: Boolean, $pagination: OffsetPaginationInput) {
+  files(filters: { archived: $archived }, pagination: $pagination) {
+    ...ArchivedFile
+  }
+}
+
+# What was trashed and can still be restored.
+query ListTrashes {
+  trashes {
+    ...Trash
+  }
+}
+
+# Archivings, current and ended.
+query ListArchives {
+  archives {
+    ...Archive
+  }
+}

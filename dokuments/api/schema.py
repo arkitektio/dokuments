@@ -1,10 +1,11 @@
 import builtins
+from datetime import datetime
 from dokuments.scalars import FileLike
 from dokuments.traits import HasDownloadAccessor
 from enum import Enum
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from rath.scalars import ID, IDCoercible
-from typing import Annotated, AsyncIterator, ClassVar, Iterable, Iterator, Literal
+from typing import Annotated, Any, AsyncIterator, ClassVar, Iterable, Iterator, Literal
 
 
 class GraphQLDefault:
@@ -110,6 +111,17 @@ class OCRTextLineInput(BaseModel):
     )
 
 
+class OffsetPaginationInput(BaseModel):
+    """No documentation"""
+
+    offset: Annotated[int | None, GraphQLDefault("0")] = None
+    "Default: 0"
+    limit: int | None = None
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", populate_by_name=True, use_enum_values=True
+    )
+
+
 class RefreshUploadInput(BaseModel):
     """No documentation"""
 
@@ -206,6 +218,60 @@ class MediaAccessGrant(BaseModel):
         type = "MediaAccessGrant"
 
 
+class Trash(BaseModel):
+    """Rows trashed together: restorable until purged."""
+
+    typename: Literal["Trash"] = Field(
+        alias="__typename", default="Trash", exclude=True
+    )
+    id: ID
+    root_id: ID = Field(alias="rootId")
+    "The id of the row that was trashed."
+    root_model: str = Field(alias="rootModel")
+    "The model of the row that was trashed, as `app.Model`."
+    contents: Any
+    "How many rows of each model went with it: {'app.Model': 3}."
+    created_at: datetime = Field(alias="createdAt")
+    "When they were trashed."
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for Trash"""
+
+        document = "fragment Trash on Trash {\n  id\n  rootId\n  rootModel\n  contents\n  createdAt\n  __typename\n}"
+        name = "Trash"
+        type = "Trash"
+
+
+class Archive(BaseModel):
+    """Rows archived together: read-only until unarchived."""
+
+    typename: Literal["Archive"] = Field(
+        alias="__typename", default="Archive", exclude=True
+    )
+    id: ID
+    root_id: ID = Field(alias="rootId")
+    "The id of the row that was archived."
+    root_model: str = Field(alias="rootModel")
+    "The model of the row that was archived, as `app.Model`."
+    reason: str
+    "Why they were archived."
+    contents: Any
+    "How many rows of each model went with it: {'app.Model': 3}."
+    created_at: datetime = Field(alias="createdAt")
+    "When they were archived."
+    unarchived_at: datetime | None = Field(default=None, alias="unarchivedAt")
+    "When they were unarchived; null while archived."
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for Archive"""
+
+        document = "fragment Archive on Archive {\n  id\n  rootId\n  rootModel\n  reason\n  contents\n  createdAt\n  unarchivedAt\n  __typename\n}"
+        name = "Archive"
+        type = "Archive"
+
+
 class Page(BaseModel):
     """No documentation"""
 
@@ -281,6 +347,22 @@ class File(BaseModel):
 
         document = "fragment MediaStore on MediaStore {\n  id\n  key\n  bucket\n  path\n  sizeBytes\n  originalFileName\n  contentType\n  __typename\n}\n\nfragment File on File {\n  id\n  store {\n    ...MediaStore\n    __typename\n  }\n  __typename\n}"
         name = "File"
+        type = "File"
+
+
+class ArchivedFile(File, BaseModel):
+    """No documentation"""
+
+    typename: Literal["File"] = Field(alias="__typename", default="File", exclude=True)
+    archive: Archive | None = Field(default=None)
+    "The archiving holding it: who archived it, when and why. Null while it is active"
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for ArchivedFile"""
+
+        document = "fragment MediaStore on MediaStore {\n  id\n  key\n  bucket\n  path\n  sizeBytes\n  originalFileName\n  contentType\n  __typename\n}\n\nfragment Archive on Archive {\n  id\n  rootId\n  rootModel\n  reason\n  contents\n  createdAt\n  unarchivedAt\n  __typename\n}\n\nfragment File on File {\n  id\n  store {\n    ...MediaStore\n    __typename\n  }\n  __typename\n}\n\nfragment ArchivedFile on File {\n  ...File\n  archive {\n    ...Archive\n    __typename\n  }\n  __typename\n}"
+        name = "ArchivedFile"
         type = "File"
 
 
@@ -388,6 +470,94 @@ class RefreshMediaUploadMutation(BaseModel):
         document = "fragment MediaUploadGrant on MediaUploadGrant {\n  accessKey\n  secretKey\n  sessionToken\n  path\n  key\n  bucket\n  region\n  expiresIn\n  maxBytes\n  store\n  __typename\n}\n\nmutation RefreshMediaUpload($input: RefreshUploadInput!) {\n  refreshMediaUpload(input: $input) {\n    ...MediaUploadGrant\n    __typename\n  }\n}"
 
 
+class DeleteFileMutation(BaseModel):
+    """Moves a file, its documents and their pages to the trash; restorable until purged."""
+
+    delete_file: ID = Field(alias="deleteFile")
+    "Move a file, its documents and their pages to the trash: restorable until purged"
+
+    class Arguments(BaseModel):
+        """Arguments for DeleteFile"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for DeleteFile"""
+
+        document = (
+            "mutation DeleteFile($id: ID!) {\n  deleteFile(input: { id: $id })\n}"
+        )
+
+
+class RestoreTrashMutation(BaseModel):
+    """Brings every row of a trashing back."""
+
+    restore_trash: ID = Field(alias="restoreTrash")
+    "Bring back everything a trashing took"
+
+    class Arguments(BaseModel):
+        """Arguments for RestoreTrash"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for RestoreTrash"""
+
+        document = "mutation RestoreTrash($id: ID!) {\n  restoreTrash(id: $id)\n}"
+
+
+class PurgeTrashMutation(BaseModel):
+    """Deletes a trashing's rows for good, their bytes with them. Admins only."""
+
+    purge_trash: ID = Field(alias="purgeTrash")
+    "Delete a trashing's rows for good; their bytes are collected after the grace period. Admins only"
+
+    class Arguments(BaseModel):
+        """Arguments for PurgeTrash"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for PurgeTrash"""
+
+        document = "mutation PurgeTrash($id: ID!) {\n  purgeTrash(id: $id)\n}"
+
+
+class ArchiveFileMutation(BaseModel):
+    """Archives a file with its documents and pages: read-only, out of lists, its bytes in the archive tier."""
+
+    archive_file: ArchivedFile = Field(alias="archiveFile")
+    "Archive a file with its documents and pages: read-only and out of lists until unarchived; its bytes move to the archive tier"
+
+    class Arguments(BaseModel):
+        """Arguments for ArchiveFile"""
+
+        id: ID
+        reason: str | None = Field(default=None)
+
+    class Meta:
+        """Meta class for ArchiveFile"""
+
+        document = "fragment MediaStore on MediaStore {\n  id\n  key\n  bucket\n  path\n  sizeBytes\n  originalFileName\n  contentType\n  __typename\n}\n\nfragment Archive on Archive {\n  id\n  rootId\n  rootModel\n  reason\n  contents\n  createdAt\n  unarchivedAt\n  __typename\n}\n\nfragment File on File {\n  id\n  store {\n    ...MediaStore\n    __typename\n  }\n  __typename\n}\n\nfragment ArchivedFile on File {\n  ...File\n  archive {\n    ...Archive\n    __typename\n  }\n  __typename\n}\n\nmutation ArchiveFile($id: ID!, $reason: String) {\n  archiveFile(input: { id: $id, reason: $reason }) {\n    ...ArchivedFile\n    __typename\n  }\n}"
+
+
+class UnarchiveFileMutation(BaseModel):
+    """Makes an archived file writable and listed again; its bytes go back to the hot tier."""
+
+    unarchive_file: ArchivedFile = Field(alias="unarchiveFile")
+    "Unarchive a file: writable and listed again, its bytes back in the hot tier; the archive keeps who did it"
+
+    class Arguments(BaseModel):
+        """Arguments for UnarchiveFile"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for UnarchiveFile"""
+
+        document = "fragment MediaStore on MediaStore {\n  id\n  key\n  bucket\n  path\n  sizeBytes\n  originalFileName\n  contentType\n  __typename\n}\n\nfragment Archive on Archive {\n  id\n  rootId\n  rootModel\n  reason\n  contents\n  createdAt\n  unarchivedAt\n  __typename\n}\n\nfragment File on File {\n  id\n  store {\n    ...MediaStore\n    __typename\n  }\n  __typename\n}\n\nfragment ArchivedFile on File {\n  ...File\n  archive {\n    ...Archive\n    __typename\n  }\n  __typename\n}\n\nmutation UnarchiveFile($id: ID!) {\n  unarchiveFile(input: { id: $id }) {\n    ...ArchivedFile\n    __typename\n  }\n}"
+
+
 class CreatePageMutation(BaseModel):
     """No documentation found for this operation."""
 
@@ -445,6 +615,57 @@ class SearchFilesQuery(BaseModel):
         """Meta class for SearchFiles"""
 
         document = "query SearchFiles($search: String, $values: [ID!]) {\n  options: files(filters: { search: $search, ids: $values }) {\n    value: id\n    label: name\n    __typename\n  }\n}"
+
+
+class ListFilesQuery(BaseModel):
+    """Files, archived ones only when `archived` is true."""
+
+    files: tuple[ArchivedFile, ...]
+
+    class Arguments(BaseModel):
+        """Arguments for ListFiles"""
+
+        archived: bool | None = Field(default=None)
+        pagination: OffsetPaginationInput | None = Field(default=None)
+
+    class Meta:
+        """Meta class for ListFiles"""
+
+        document = "fragment MediaStore on MediaStore {\n  id\n  key\n  bucket\n  path\n  sizeBytes\n  originalFileName\n  contentType\n  __typename\n}\n\nfragment Archive on Archive {\n  id\n  rootId\n  rootModel\n  reason\n  contents\n  createdAt\n  unarchivedAt\n  __typename\n}\n\nfragment File on File {\n  id\n  store {\n    ...MediaStore\n    __typename\n  }\n  __typename\n}\n\nfragment ArchivedFile on File {\n  ...File\n  archive {\n    ...Archive\n    __typename\n  }\n  __typename\n}\n\nquery ListFiles($archived: Boolean, $pagination: OffsetPaginationInput) {\n  files(filters: { archived: $archived }, pagination: $pagination) {\n    ...ArchivedFile\n    __typename\n  }\n}"
+
+
+class ListTrashesQuery(BaseModel):
+    """What was trashed and can still be restored."""
+
+    trashes: tuple[Trash, ...]
+    "The organization's trashed files and datasets, newest first: restorable until purged"
+
+    class Arguments(BaseModel):
+        """Arguments for ListTrashes"""
+
+        pass
+
+    class Meta:
+        """Meta class for ListTrashes"""
+
+        document = "fragment Trash on Trash {\n  id\n  rootId\n  rootModel\n  contents\n  createdAt\n  __typename\n}\n\nquery ListTrashes {\n  trashes {\n    ...Trash\n    __typename\n  }\n}"
+
+
+class ListArchivesQuery(BaseModel):
+    """Archivings, current and ended."""
+
+    archives: tuple[Archive, ...]
+    "The organization's archivings, newest first; ended ones carry who unarchived them"
+
+    class Arguments(BaseModel):
+        """Arguments for ListArchives"""
+
+        pass
+
+    class Meta:
+        """Meta class for ListArchives"""
+
+        document = "fragment Archive on Archive {\n  id\n  rootId\n  rootModel\n  reason\n  contents\n  createdAt\n  unarchivedAt\n  __typename\n}\n\nquery ListArchives {\n  archives {\n    ...Archive\n    __typename\n  }\n}"
 
 
 class WatchFilesSubscriptionFiles(BaseModel):
@@ -752,6 +973,156 @@ class DokumentsApi:
         variables["input"] = _input
         return self.execute(RefreshMediaUploadMutation, variables).refresh_media_upload
 
+    async def adelete_file(self, id: IDCoercible) -> ID:
+        """DeleteFile
+         Moves a file, its documents and their pages to the trash; restorable until purged.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (await self.aexecute(DeleteFileMutation, variables)).delete_file
+
+    def delete_file(self, id: IDCoercible) -> ID:
+        """DeleteFile
+         Moves a file, its documents and their pages to the trash; restorable until purged.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(DeleteFileMutation, variables).delete_file
+
+    async def arestore_trash(self, id: IDCoercible) -> ID:
+        """RestoreTrash
+         Brings every row of a trashing back.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (await self.aexecute(RestoreTrashMutation, variables)).restore_trash
+
+    def restore_trash(self, id: IDCoercible) -> ID:
+        """RestoreTrash
+         Brings every row of a trashing back.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(RestoreTrashMutation, variables).restore_trash
+
+    async def apurge_trash(self, id: IDCoercible) -> ID:
+        """PurgeTrash
+         Deletes a trashing's rows for good, their bytes with them. Admins only.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (await self.aexecute(PurgeTrashMutation, variables)).purge_trash
+
+    def purge_trash(self, id: IDCoercible) -> ID:
+        """PurgeTrash
+         Deletes a trashing's rows for good, their bytes with them. Admins only.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(PurgeTrashMutation, variables).purge_trash
+
+    async def aarchive_file(
+        self, id: IDCoercible, reason: str | None | UnsetType = UNSET
+    ) -> ArchivedFile:
+        """ArchiveFile
+         Archives a file with its documents and pages: read-only, out of lists, its bytes in the archive tier.
+
+        Args:
+            id (ID): No description
+            reason (str | None, optional): No description.
+
+        Returns:
+            ArchivedFile
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        if reason is not UNSET:
+            variables["reason"] = reason
+        return (await self.aexecute(ArchiveFileMutation, variables)).archive_file
+
+    def archive_file(
+        self, id: IDCoercible, reason: str | None | UnsetType = UNSET
+    ) -> ArchivedFile:
+        """ArchiveFile
+         Archives a file with its documents and pages: read-only, out of lists, its bytes in the archive tier.
+
+        Args:
+            id (ID): No description
+            reason (str | None, optional): No description.
+
+        Returns:
+            ArchivedFile
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        if reason is not UNSET:
+            variables["reason"] = reason
+        return self.execute(ArchiveFileMutation, variables).archive_file
+
+    async def aunarchive_file(self, id: IDCoercible) -> ArchivedFile:
+        """UnarchiveFile
+         Makes an archived file writable and listed again; its bytes go back to the hot tier.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ArchivedFile
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (await self.aexecute(UnarchiveFileMutation, variables)).unarchive_file
+
+    def unarchive_file(self, id: IDCoercible) -> ArchivedFile:
+        """UnarchiveFile
+         Makes an archived file writable and listed again; its bytes go back to the hot tier.
+
+        Args:
+            id (ID): No description
+
+        Returns:
+            ArchivedFile
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(UnarchiveFileMutation, variables).unarchive_file
+
     async def acreate_page(
         self,
         image: FileLike,
@@ -889,6 +1260,98 @@ class DokumentsApi:
         if values is not UNSET:
             variables["values"] = values
         return self.execute(SearchFilesQuery, variables).options
+
+    async def alist_files(
+        self,
+        archived: bool | None | UnsetType = UNSET,
+        pagination: OffsetPaginationInput | None | UnsetType = UNSET,
+    ) -> tuple[ArchivedFile, ...]:
+        """ListFiles
+         Files, archived ones only when `archived` is true.
+
+        Args:
+            archived (bool | None, optional): No description.
+            pagination (OffsetPaginationInput | None, optional): No description.
+
+        Returns:
+            list[ArchivedFile]
+        """
+        variables: dict[str, builtins.object] = {}
+        if archived is not UNSET:
+            variables["archived"] = archived
+        if pagination is not UNSET:
+            variables["pagination"] = pagination
+        return (await self.aexecute(ListFilesQuery, variables)).files
+
+    def list_files(
+        self,
+        archived: bool | None | UnsetType = UNSET,
+        pagination: OffsetPaginationInput | None | UnsetType = UNSET,
+    ) -> tuple[ArchivedFile, ...]:
+        """ListFiles
+         Files, archived ones only when `archived` is true.
+
+        Args:
+            archived (bool | None, optional): No description.
+            pagination (OffsetPaginationInput | None, optional): No description.
+
+        Returns:
+            list[ArchivedFile]
+        """
+        variables: dict[str, builtins.object] = {}
+        if archived is not UNSET:
+            variables["archived"] = archived
+        if pagination is not UNSET:
+            variables["pagination"] = pagination
+        return self.execute(ListFilesQuery, variables).files
+
+    async def alist_trashes(self) -> tuple[Trash, ...]:
+        """ListTrashes
+         What was trashed and can still be restored.
+
+        Args:
+
+        Returns:
+            list[Trash]
+        """
+        variables: dict[str, builtins.object] = {}
+        return (await self.aexecute(ListTrashesQuery, variables)).trashes
+
+    def list_trashes(self) -> tuple[Trash, ...]:
+        """ListTrashes
+         What was trashed and can still be restored.
+
+        Args:
+
+        Returns:
+            list[Trash]
+        """
+        variables: dict[str, builtins.object] = {}
+        return self.execute(ListTrashesQuery, variables).trashes
+
+    async def alist_archives(self) -> tuple[Archive, ...]:
+        """ListArchives
+         Archivings, current and ended.
+
+        Args:
+
+        Returns:
+            list[Archive]
+        """
+        variables: dict[str, builtins.object] = {}
+        return (await self.aexecute(ListArchivesQuery, variables)).archives
+
+    def list_archives(self) -> tuple[Archive, ...]:
+        """ListArchives
+         Archivings, current and ended.
+
+        Args:
+
+        Returns:
+            list[Archive]
+        """
+        variables: dict[str, builtins.object] = {}
+        return self.execute(ListArchivesQuery, variables).archives
 
     async def awatch_files(
         self, dataset: IDCoercible | None | UnsetType = UNSET

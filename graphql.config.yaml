@@ -54,6 +54,7 @@ projects:
           - type: turms.processors.black.BlackProcessor
         scalar_definitions:
           Any: typing.Any
+          JSON: typing.Any
           FileLike: dokuments.scalars.FileLike
           ID: rath.scalars.ID
           ByteCount: int

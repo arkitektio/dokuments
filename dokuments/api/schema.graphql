@@ -22,10 +22,69 @@ input AddManyToCollaborationInput {
   name: String = null
 }
 
+type App @key(fields: "id", resolvable: true) {
+  id: ID!
+  identifier: String!
+}
+
+"""Rows archived together: read-only until unarchived."""
+type Archive {
+  id: ID!
+
+  """Who archived them."""
+  user: User
+
+  """The app they were archived with."""
+  client: Client
+
+  """The task they were archived under, if any."""
+  task: Task
+
+  """The id of the row that was archived."""
+  rootId: ID!
+
+  """Why they were archived."""
+  reason: String!
+
+  """How many rows of each model went with it: {'app.Model': 3}."""
+  contents: JSON!
+
+  """When they were archived."""
+  createdAt: DateTime!
+
+  """When they were unarchived; null while archived."""
+  unarchivedAt: DateTime
+
+  """Who unarchived them."""
+  unarchivedBy: User
+
+  """The app they were unarchived with."""
+  unarchivedClient: Client
+
+  """The model of the row that was archived, as `app.Model`."""
+  rootModel: String!
+}
+
+"""
+Archive a file: read-only and out of lists until unarchived; its bytes go cold
+"""
+input ArchiveFileInput {
+  id: ID!
+
+  """Why: the paperwork is done, kept for the record, ..."""
+  reason: String = null
+}
+
 """
 A number of bytes. 64-bit, unlike Int: serialized as a JSON number, and accepted as a number or a numeric string.
 """
 scalar ByteCount
+
+type Client @key(fields: "id", resolvable: true) {
+  id: ID!
+  release: Release
+  clientId: String!
+}
 
 """
 What a guest granted it sees of the organization: the objects put in it, and what is part of them.
@@ -151,6 +210,11 @@ input DocumentFilter {
 
   """Only what the workflow (its root task id) created"""
   createdUnder: ID
+
+  """
+  Archived rows (true) or active ones (false). Lists leave archived rows out unless asked
+  """
+  archived: Boolean = null
   id: ID
   search: String
   AND: DocumentFilter
@@ -163,6 +227,11 @@ type File @identified(by: "@dokuments/file") {
   id: ID!
   name: String!
   store: MediaStore
+
+  """
+  The archiving holding it: who archived it, when and why. Null while it is active
+  """
+  archive: Archive
 
   """The documents that reference this file"""
   documents(filters: DocumentFilter, pagination: OffsetPaginationInput): [Document!]!
@@ -186,6 +255,11 @@ input FileFilter {
 
   """Only what the workflow (its root task id) created"""
   createdUnder: ID
+
+  """
+  Archived rows (true) or active ones (false). Lists leave archived rows out unless asked
+  """
+  archived: Boolean = null
   id: ID
   name: StrFilterLookup
   AND: FileFilter
@@ -222,6 +296,11 @@ type GeneralMediaAccessGrant {
   expiresIn: Int!
 }
 
+"""
+The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
+"""
+scalar JSON @specifiedBy(url: "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf")
+
 """Temporary S3 credentials for reading a media object."""
 type MediaAccessGrant {
   status: String!
@@ -241,6 +320,17 @@ type MediaStore @key(fields: "id", resolvable: true) {
   path: String!
   bucket: String!
   key: String!
+
+  """The tier this store should be in"""
+  tier: StorageTier!
+
+  """
+  The tier its bytes are in now; differs from `tier` while a move is pending
+  """
+  placedTier: StorageTier!
+
+  """Until when a thawed copy of archived bytes is readable"""
+  thawedUntil: DateTime
 
   """
   The byte budget the upload grant advertised for this store. Advertised, not enforced: a session policy bounds what a credential may write, never how much, so a store may exceed this
@@ -301,8 +391,28 @@ type Mutation {
   """Create a file from file-like data"""
   fromFileLike(input: FromFileLike!): File! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_editor"])
 
-  """Delete an existing file"""
+  """
+  Move a file, its documents and their pages to the trash: restorable until purged
+  """
   deleteFile(input: DeleteFileInput!): ID! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_editor"])
+
+  """Bring back everything a trashing took"""
+  restoreTrash(id: ID!): ID! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_editor"])
+
+  """
+  Delete a trashing's rows for good; their bytes are collected after the grace period. Admins only
+  """
+  purgeTrash(id: ID!): ID! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_admin"])
+
+  """
+  Archive a file with its documents and pages: read-only and out of lists until unarchived; its bytes move to the archive tier
+  """
+  archiveFile(input: ArchiveFileInput!): File! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_editor"])
+
+  """
+  Unarchive a file: writable and listed again, its bytes back in the hot tier; the archive keeps who did it
+  """
+  unarchiveFile(input: UnarchiveFileInput!): File! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_editor"])
 
   """Create a new document"""
   createDocument(input: CreateDocumentInput!): Document! @auth(required_scopes: ["dokuments_write"], any_role_of: ["dokuments_editor"])
@@ -366,6 +476,13 @@ input OffsetPaginationInput {
   limit: Int
 }
 
+type Organization @key(fields: "id", resolvable: true) {
+  id: ID!
+
+  """The organization across issuers and services: `<issuer>#<org>`"""
+  identifier: String!
+}
+
 type Page @identified(by: "@dokuments/page") {
   id: ID!
   document: Document!
@@ -389,6 +506,11 @@ input PageFilter {
 
   """Only what the workflow (its root task id) created"""
   createdUnder: ID
+
+  """
+  Archived rows (true) or active ones (false). Lists leave archived rows out unless asked
+  """
+  archived: Boolean = null
   id: ID
   search: String
   AND: PageFilter
@@ -403,6 +525,16 @@ type Query {
   files(filters: FileFilter, pagination: OffsetPaginationInput): [File!]! @auth(required_scopes: ["dokuments_read"])
   documents(filters: DocumentFilter, pagination: OffsetPaginationInput): [Document!]! @auth(required_scopes: ["dokuments_read"])
   pages(filters: PageFilter, pagination: OffsetPaginationInput): [Page!]! @auth(required_scopes: ["dokuments_read"])
+
+  """
+  The organization's trashed files and datasets, newest first: restorable until purged
+  """
+  trashes: [Trash!]! @auth(required_scopes: ["dokuments_read"])
+
+  """
+  The organization's archivings, newest first; ended ones carry who unarchived them
+  """
+  archives: [Archive!]! @auth(required_scopes: ["dokuments_read"])
 
   """
   List the organization's collaborations that hold something of dokuments (a guest: the collaborations granted to them)
@@ -432,6 +564,12 @@ type Query {
 
 input RefreshUploadInput {
   storeId: String!
+}
+
+type Release @key(fields: "id", resolvable: true) {
+  id: ID!
+  app: App!
+  version: String!
 }
 
 input RequestGeneralMediaAccessInput {
@@ -493,6 +631,14 @@ type SkippedObject {
   whole: ID!
 }
 
+"""How hot a store's bytes are kept."""
+enum StorageTier {
+  HOT
+  COOL
+  ARCHIVE
+  AUTO
+}
+
 input StrFilterLookup {
   exact: String
   iExact: String
@@ -516,6 +662,110 @@ input StrFilterLookup {
 type Subscription {
   """Subscribe to real-time file updates"""
   files(dataset: ID = null): FileEvent! @auth(required_scopes: ["dokuments_read"])
+}
+
+"""A verified provenance task under which changes were made."""
+type Task {
+  id: ID!
+
+  """This task id."""
+  taskId: String!
+
+  """The immediate parent task id, if any."""
+  parentTaskId: String
+
+  """The root task id of the whole causal tree."""
+  rootTaskId: String!
+
+  """The root human causer."""
+  assigner: User
+
+  """The raw root human causer sub."""
+  assignerSub: String!
+
+  """The immediate causer of this hop."""
+  callerSub: String!
+
+  """The executing agent user sub."""
+  agentSub: String!
+
+  """The executing agent client id."""
+  agentClientId: String!
+
+  """The provenance issuer id."""
+  issuer: String!
+
+  """The unique single-use token id."""
+  tokenId: String!
+
+  """The SHA-256 of the canonicalized args."""
+  argsHash: String!
+
+  """The args canonicalization algorithm/version."""
+  argsHashAlgorithm: String!
+
+  """The organization the task ran in."""
+  organization: Organization!
+  createdAt: DateTime!
+}
+
+"""Rows trashed together: restorable until purged."""
+type Trash {
+  id: ID!
+
+  """Who trashed them."""
+  user: User
+
+  """The app they were trashed with."""
+  client: Client
+
+  """The task they were trashed under, if any."""
+  task: Task
+
+  """The id of the row that was trashed."""
+  rootId: ID!
+
+  """How many rows of each model went with it: {'app.Model': 3}."""
+  contents: JSON!
+
+  """When they were trashed."""
+  createdAt: DateTime!
+
+  """The model of the row that was trashed, as `app.Model`."""
+  rootModel: String!
+}
+
+"""Unarchive a file: writable and listed again"""
+input UnarchiveFileInput {
+  id: ID!
+}
+
+type User @key(fields: "id", resolvable: true) {
+  id: ID!
+  sub: String!
+  preferredUsername: String!
+
+  """The full name, if the issuer sends one."""
+  name: String
+
+  """The given name, if the issuer sends one."""
+  givenName: String
+
+  """The family name, if the issuer sends one."""
+  familyName: String
+
+  """A casual name, if the issuer sends one."""
+  nickname: String
+
+  """URL of the profile picture, if the issuer sends one."""
+  picture: String
+
+  """The user's locale (BCP47), if the issuer sends one."""
+  locale: String
+
+  """The user's IANA time zone, if the issuer sends one."""
+  zoneinfo: String
+  activeOrganization: Organization
 }
 
 """
@@ -547,7 +797,7 @@ type WorkflowShare {
 
 scalar _Any
 
-union _Entity = MediaStore
+union _Entity = App | Client | MediaStore | Organization | Release | User
 
 type _Service {
   sdl: String!

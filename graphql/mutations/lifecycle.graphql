@@ -1,0 +1,28 @@
+# Moves a file, its documents and their pages to the trash; restorable until purged.
+mutation DeleteFile($id: ID!) {
+  deleteFile(input: { id: $id })
+}
+
+# Brings every row of a trashing back.
+mutation RestoreTrash($id: ID!) {
+  restoreTrash(id: $id)
+}
+
+# Deletes a trashing's rows for good, their bytes with them. Admins only.
+mutation PurgeTrash($id: ID!) {
+  purgeTrash(id: $id)
+}
+
+# Archives a file with its documents and pages: read-only, out of lists, its bytes in the archive tier.
+mutation ArchiveFile($id: ID!, $reason: String) {
+  archiveFile(input: { id: $id, reason: $reason }) {
+    ...ArchivedFile
+  }
+}
+
+# Makes an archived file writable and listed again; its bytes go back to the hot tier.
+mutation UnarchiveFile($id: ID!) {
+  unarchiveFile(input: { id: $id }) {
+    ...ArchivedFile
+  }
+}
